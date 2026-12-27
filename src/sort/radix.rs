@@ -464,6 +464,7 @@ type RadixViewQueryItem = (
     &'static crate::render::GaussianComputeViewBindGroup,
     &'static ViewUniformOffset,
     &'static PreviousViewUniformOffset,
+    Option<&'static bevy::render::view::RenderVisibleEntities>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -622,6 +623,7 @@ pub fn queue_radix_bind_group<R: PlanarSync>(
 
 #[allow(type_alias_bounds)]
 type RadixCloudQueryItem<R: PlanarSync> = (
+    Entity,
     &'static <R as PlanarSync>::PlanarTypeHandle,
     &'static PlanarStorageBindGroup<R>,
     &'static RadixBindGroup,
@@ -642,17 +644,24 @@ fn run_radix_sort<R: PlanarSync>(
 ) where
     R::GpuPlanarType: GpuPlanarStorage,
 {
-    let (_camera, view_bind_group, view_uniform_offset, previous_view_uniform_offset) =
+    let (_camera, view_bind_group, view_uniform_offset, previous_view_uniform_offset, visible_entities) =
         view_bind_group.into_inner();
+    // The clouds this view sees (frustum culled on the CPU): only they are sorted for it, as only they are drawn.
+    let visible = visible_entities
+        .and_then(|v| v.get::<crate::gaussian::cloud::CloudVisibilityClass>())
+        .map(|class| class.entities_cpu_culling.iter().map(|(e, _)| *e).collect::<Vec<Entity>>());
 
     let Some(uniform_bind_group) = gaussian_uniforms.base_bind_group.as_ref() else {
         debug!("RadixSort run skipped: GaussianUniform base bind group missing");
         return;
     };
 
-    for (cloud_handle, cloud_bind_group, radix_bind_group, cloud_uniform_index, cloud_settings) in
+    for (entity, cloud_handle, cloud_bind_group, radix_bind_group, cloud_uniform_index, cloud_settings) in
         &gaussian_clouds
     {
+        if visible.as_ref().is_some_and(|seen| !seen.contains(&entity)) {
+            continue;
+        }
         let Some(cloud) = gpu_planars.get(cloud_handle.handle()) else {
             continue;
         };
